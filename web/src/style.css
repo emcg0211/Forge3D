@@ -98,6 +98,16 @@ select, input[type=number], input[type=password], input[type=text], input:not([t
 }
 select:focus, input:focus, textarea:focus { outline: 2px solid rgba(232,131,58,.45); border-color: var(--accent); }
 
+/* import */
+.import-btn { display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.import-btn.disabled { opacity: .45; pointer-events: none; }
+.or-import { display: flex; justify-content: center; }
+.steps { padding-left: 20px; margin: 8px 0; line-height: 1.5; font-size: 14px; }
+.steps li { margin: 4px 0; }
+.refs p { font-size: 14px; line-height: 1.45; }
+.refs a, .hint a { color: var(--accent-2); }
+.btn.danger { background: #a83a3a; border-color: #a83a3a; color: #fff; font-weight: 600; }
+
 /* viewer */
 .viewer-panel { position: relative; background: #1b1d22; }
 .viewer-toolbar { display: flex; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }

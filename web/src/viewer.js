@@ -16,7 +16,7 @@ export class Viewer {
     // Soft studio reflections, so metallic/PBR materials from generators don't render near-black.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.6;
+    this.scene.environmentIntensity = 0.45;
     pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100000);
     this.camera.position.set(150, 120, 200);
@@ -24,8 +24,8 @@ export class Viewer {
     this.controls.enableDamping = true;
     this.controls.screenSpacePanning = true;
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.6));
-    const key = new THREE.DirectionalLight(0xffffff, 1.8);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 0.9));
+    const key = new THREE.DirectionalLight(0xffffff, 1.3);
     key.position.set(1, 2, 1.5);
     this.camera.add(key);  // headlight follows the camera
     this.scene.add(this.camera);

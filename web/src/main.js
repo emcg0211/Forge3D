@@ -3,9 +3,10 @@ import * as store from './store.js';
 import * as settings from './settings.js';
 import * as fal from './fal.js';
 import * as claude from './claude.js';
+import * as claudeai from './claudeai.js';
 import { userTurn, retryTurn } from './prompt.js';
 import { toJPEG, blobToDataURI } from './images.js';
-import { loadGLB, normalize, extractMesh, meshToObject, exportGLB, exportSTL } from './meshio.js';
+import { loadGLB, loadSTL, normalize, extractMesh, meshToObject, exportGLB, exportSTL } from './meshio.js';
 import { runScript, computeStats } from './runner.js';
 import { Viewer } from './viewer.js';
 
@@ -23,6 +24,12 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 const $ = (sel, root = document) => root.querySelector(sel);
+
+// Two builds share this file: the website (your own fal.ai + Anthropic keys) and the
+// Claude.ai edition (Claude through your Claude plan; no fal.ai, because pages inside
+// Claude.ai cannot reach other sites, so models are generated on the website and imported).
+const IN_CLAUDE = import.meta.env.MODE === 'claude';
+const WEBSITE_URL = 'https://emcg0211.github.io/Forge3D/';
 
 const SLOTS = [
   { id: 'front', label: 'Front', required: true },
@@ -57,7 +64,21 @@ app.append(
     h('span', { class: 'spinner' }), h('span', { id: 'statusText' }),
     h('button', { class: 'btn small', id: 'cancelBtn', onclick: cancelBusy }, 'Cancel')),
   h('main', { class: 'panels', id: 'panels', 'data-tab': 'model' },
-    h('section', { class: 'panel refs', id: 'refsPanel' },
+    IN_CLAUDE ? h('section', { class: 'panel refs', id: 'refsPanel' },
+      h('h2', {}, 'Your model'),
+      h('p', {}, 'Bring in a model, then describe changes in the chat. Claude runs on your Claude plan: no API key needed.'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Make the model from photos on the ', h('a', { href: WEBSITE_URL, target: '_blank', rel: 'noopener' }, 'Forge3D website'), ' (it uses your fal.ai key), then tap GLB to save it.'),
+        h('li', {}, 'Choose the height you want, then import the file here.')),
+      h('p', { class: 'hint' }, 'Generation can\u2019t run inside Claude.ai: pages here aren\u2019t allowed to contact fal.ai. Any GLB or STL file works, for example from Thingiverse or Printables.'),
+      h('div', { class: 'gen-form' },
+        h('label', {}, 'Height (mm)', h('input', { id: 'height', type: 'number', min: '1', max: '2000', step: '1', inputmode: 'decimal' })),
+        importButton('btn primary wide', 'Import model file (GLB or STL)'),
+        h('p', { class: 'hint', id: 'genHint' }),
+        h('select', { id: 'backend', class: 'hidden' }, h('option', { value: 'hunyuan' }, 'Hunyuan3D v3')),
+        h('button', { id: 'generateBtn', class: 'hidden' }),
+      ),
+    ) : h('section', { class: 'panel refs', id: 'refsPanel' },
       h('h2', {}, 'Reference images'),
       h('p', { class: 'hint' }, 'Front is required. Extra views help Hunyuan3D get the back and sides right.'),
       h('div', { class: 'slots', id: 'slots' }),
@@ -69,6 +90,8 @@ app.append(
         h('label', {}, 'Height (mm)', h('input', { id: 'height', type: 'number', min: '1', max: '2000', step: '1', inputmode: 'decimal' })),
         h('button', { class: 'btn primary wide', id: 'generateBtn', onclick: generate }, 'Generate 3D model'),
         h('p', { class: 'hint', id: 'genHint' }),
+        h('div', { class: 'or-import' }, importButton('btn small', 'Import a GLB or STL file instead')),
+        h('p', { class: 'hint' }, 'No Anthropic API key? ', h('a', { href: 'https://claude.ai/artifact/LBiVQW3YrgKgFz8qrzmryD', target: '_blank', rel: 'noopener' }, 'Use Forge3D inside Claude.ai'), ' to refine with your Claude plan: save the model with GLB and import it there.'),
       ),
     ),
     h('section', { class: 'panel viewer-panel', id: 'viewerPanel' },
@@ -78,12 +101,12 @@ app.append(
         h('button', { class: 'btn small', id: 'frameBtn', onclick: () => viewer.resetView() }, 'Fit'),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn small', id: 'stlBtn', onclick: () => exportFile('stl') }, 'STL'),
-        h('button', { class: 'btn small', id: 'glbBtn', onclick: () => exportFile('glb') }, 'GLB'),
+        IN_CLAUDE ? null : h('button', { class: 'btn small', id: 'glbBtn', onclick: () => exportFile('glb') }, 'GLB'),
       ),
       h('div', { class: 'viewer', id: 'viewer' },
         h('div', { class: 'empty', id: 'viewerEmpty' },
           h('div', { class: 'empty-icon' }, '◆'),
-          h('p', {}, 'Add a front image and tap Generate to make your first model.'))),
+          h('p', {}, IN_CLAUDE ? 'Import a GLB or STL file to start.' : 'Add a front image and tap Generate to make your first model.'))),
       h('div', { class: 'dims', id: 'dims' }),
     ),
     h('section', { class: 'panel chat', id: 'chatPanel' },
@@ -95,12 +118,20 @@ app.append(
     ),
   ),
   h('nav', { class: 'tabbar', id: 'tabbar' },
-    ...[['refs', 'Images', '▣'], ['model', 'Model', '◆'], ['chat', 'Chat', '✎']].map(([id, label, icon]) =>
+    ...[['refs', IN_CLAUDE ? 'Import' : 'Images', '▣'], ['model', 'Model', '◆'], ['chat', 'Chat', '✎']].map(([id, label, icon]) =>
       h('button', { 'data-tab': id, onclick: () => setTab(id) }, h('span', { class: 'tab-icon' }, icon), label))),
   h('div', { class: 'toast hidden', id: 'toast', role: 'alert' }),
 );
 
-const viewer = new Viewer($('#viewer'));
+let viewer;
+try {
+  viewer = new Viewer($('#viewer'));
+} catch (e) {
+  // No WebGL (rare: very old devices, or graphics turned off). Everything else still works.
+  console.warn('3D preview unavailable:', e);
+  $('#viewerEmpty').replaceChildren(h('p', {}, 'The 3D preview needs WebGL, which this browser has turned off. You can still import, refine and export models.'));
+  viewer = { setModel() {}, setWireframe() {}, resetView() {}, frame() {}, camera: null, controls: null };
+}
 window.__forge3dViewer = viewer;  // handy for debugging in the browser console
 $('#prompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); sendRefine(); }
@@ -190,12 +221,13 @@ async function boot() {
   }
   await openProject(project);
   setTab(window.matchMedia('(max-width: 899px)').matches && !project.versions.length ? 'refs' : 'model');
-  if (!settings.getKey('fal') || !settings.getKey('anthropic')) openSettings({ firstRun: true });
+  if (!IN_CLAUDE && !settings.getKey('fal')) openSettings({ firstRun: true });
 }
 
 // ---------- reference slots ----------
 function renderSlots() {
   const wrap = $('#slots');
+  if (!wrap) return;  // the Claude.ai edition has no reference images
   wrap.replaceChildren(...SLOTS.map((slot) => {
     const url = state.thumbs[slot.id];
     const input = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', 'aria-label': `${slot.label} image` });
@@ -240,6 +272,40 @@ async function removeRef(slotId) {
   delete state.thumbs[slotId];
   await save();
   renderSlots(); updateUI();
+}
+
+// ---------- importing a model file ----------
+function importButton(cls, label) {
+  const input = h('input', { type: 'file', accept: '.glb,.stl,model/gltf-binary,model/stl', class: 'visually-hidden' });
+  input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; if (f) importModel(f); });
+  return h('label', { class: cls + ' import-btn' }, input, label);
+}
+
+async function importModel(file) {
+  if (state.busy) return;
+  const height = Number($('#height').value);
+  if (!(height >= 1 && height <= 2000)) { toast('Height must be between 1 and 2000 mm.'); return; }
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (ext !== 'glb' && ext !== 'stl') { toast('Choose a .glb or .stl file.'); return; }
+  state.project.targetHeight = height;
+  const signal = startBusy(`Importing ${file.name}…`);
+  try {
+    const raw = ext === 'stl' ? await loadSTL(file) : await loadGLB(file);
+    const scene = normalize(raw, height);
+    const glb = await exportGLB(scene);
+    const mesh = extractMesh(scene);
+    setBusyText('Measuring the model…');
+    const stats = await computeStats(mesh, { signal });
+    const version = await addVersion(glb, stats, 'imported', `Imported ${file.name}, ${height} mm tall`);
+    addNote(`Imported ${file.name} as v${version.n}, scaled to ${height} mm tall. ${stats.watertight ? 'It is a closed solid.' : 'It is not a closed solid yet — ask Claude to repair it before printing.'}`);
+    await save();
+    await showVersion(version.id, { scene, mesh });
+    setTab('model');
+  } catch (e) {
+    if (!isAbort(e)) toast(e.message || String(e));
+  } finally {
+    endBusy();
+  }
 }
 
 // ---------- generation ----------
@@ -334,8 +400,10 @@ function historyTurns() {
 async function sendRefine() {
   const text = $('#prompt').value.trim();
   if (!text || state.busy) return;
-  const key = settings.getKey('anthropic');
-  if (!key) { toast('Add your Anthropic API key in Settings first.'); openSettings(); return; }
+  if (!IN_CLAUDE && !settings.getKey('anthropic')) {
+    toast('Add an Anthropic API key in Settings to refine here, or use Forge3D inside Claude.ai with your Claude plan.');
+    openSettings(); return;
+  }
   const version = currentVersion();
   if (!version || !state.mesh) { toast('Generate a model first, then describe the change you want.'); return; }
   $('#prompt').value = '';
@@ -354,7 +422,9 @@ async function askAndRun(messages, newTurns, attempt) {
   const signal = startBusy(attempt === 1 ? 'Asking Claude…' : 'Asking Claude to fix the script…');
   let msg;
   try {
-    const r = await claude.askForScript(settings.getKey('anthropic'), prefs.model, messages, { signal, onProgress: setBusyText });
+    const r = IN_CLAUDE
+      ? await claudeai.askForScript(messages, { signal, onProgress: setBusyText })
+      : await claude.askForScript(settings.getKey('anthropic'), prefs.model, messages, { signal, onProgress: setBusyText });
     msg = {
       id: store.newId(), role: 'assistant', text: r.reply, script: r.script, at: Date.now(), attempt,
       model: r.model, requestId: r.requestId, baseVersionId: p.currentVersionId,
@@ -489,6 +559,15 @@ function exportFile(kind) {
   const base = `${state.project.name.replace(/[^\w\- ]+/g, '').trim() || 'model'}-v${v.n}`;
   const run = async () => {
     const blob = kind === 'stl' ? exportSTL(state.mesh) : await store.getFile(v.fileId);
+    if (IN_CLAUDE) {
+      try {
+        if (await claudeai.saveDownload(`${base}.${kind}`, blob)) return;
+      } catch (e) {
+        if (e?.code === 'declined') return;
+        throw new Error(e?.code === 'host_unavailable' ? 'This Claude app cannot save files. Open the page in a browser or on a computer.' : (e?.message || String(e)));
+      }
+      throw new Error('Saving files is not available in this view.');
+    }
     const url = URL.createObjectURL(blob);
     const a = h('a', { href: url, download: `${base}.${kind}` });
     document.body.append(a); a.click(); a.remove();
@@ -507,18 +586,19 @@ function updateUI() {
   $('#generateBtn').disabled = busy || !p?.refs.front;
   $('#sendBtn').disabled = busy || !p?.versions.length;
   $('#prompt').disabled = !p?.versions.length;
-  $('#prompt').placeholder = p?.versions.length ? 'e.g. "Make it 120 mm tall and hollow with 2 mm walls"' : 'Generate a model first';
-  $('#genHint').textContent = !p?.refs.front ? 'Add a front image to start.'
+  $('#prompt').placeholder = p?.versions.length ? 'e.g. "Make it 120 mm tall and hollow with 2 mm walls"' : IN_CLAUDE ? 'Import a model first' : 'Generate a model first';
+  $('#genHint').textContent = IN_CLAUDE ? '' : !p?.refs.front ? 'Add a front image to start.'
     : p.backend === 'trellis' && SLOTS.slice(1).some((s) => p.refs[s.id]) ? 'Trellis 2 uses only the front image.' : '';
   for (const el of document.querySelectorAll('.slot-remove, .slot input')) el.disabled = busy;
 
   const sel = $('#versionSelect');
   const versions = p?.versions || [];
   sel.replaceChildren(...[...versions].reverse().map((v) =>
-    h('option', { value: v.id, selected: v.id === p.currentVersionId }, `v${v.n} · ${v.source === 'generated' ? 'generated' : 'refined'}`)));
+    h('option', { value: v.id, selected: v.id === p.currentVersionId }, `v${v.n} · ${v.source}`)));
   sel.disabled = busy || !versions.length;
-  for (const id of ['stlBtn', 'glbBtn', 'wireBtn', 'frameBtn']) $('#' + id).disabled = !versions.length;
-  $('#viewerEmpty').classList.toggle('hidden', !!versions.length);
+  for (const id of ['stlBtn', 'glbBtn', 'wireBtn', 'frameBtn']) if ($('#' + id)) $('#' + id).disabled = !versions.length;
+  for (const el of document.querySelectorAll('.import-btn')) el.classList.toggle('disabled', busy);
+  $('#viewerEmpty').classList.toggle('hidden', !!versions.length && !!viewer.camera);
 
   const s = currentVersion()?.stats;
   $('#dims').replaceChildren(...(s ? [
@@ -544,6 +624,25 @@ function dialog(title, body, { onClose } = {}) {
   return d;
 }
 
+/** In-page confirm / prompt. Resolves true/false, or the entered text (null if cancelled). */
+function ask(message, { input = null, ok = 'OK', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let result = input === null ? false : null;
+    const field = input === null ? null : h('input', { type: 'text', value: input, 'aria-label': message });
+    const d = dialog(input === null ? 'Are you sure?' : message, h('form', { onsubmit: (e) => {
+      e.preventDefault();
+      result = field ? (field.value.trim() || null) : true;
+      d.close();
+    } },
+      input === null ? h('p', {}, message) : field,
+      h('div', { class: 'dialog-actions' },
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel'),
+        h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, type: 'submit' }, ok))), { onClose: () => resolve(result) });
+    if (field) { field.focus(); field.select(); }
+  });
+}
+
 function keyField(which, label, help) {
   const input = h('input', { type: 'password', id: `key-${which}`, autocomplete: 'off', spellcheck: 'false', value: settings.getKey(which), placeholder: 'Paste your key' });
   const result = h('div', { class: 'test-result' });
@@ -566,23 +665,26 @@ function openSettings({ firstRun = false } = {}) {
   const height = h('input', { id: 'set-height', type: 'number', min: '1', max: '2000', value: prefs.defaultHeight });
   const d = dialog(firstRun ? 'Welcome to Forge3D' : 'Settings', h('form', { class: 'settings', method: 'dialog', onsubmit: (e) => {
     e.preventDefault();
-    settings.setKey('anthropic', $('#key-anthropic', d).value);
-    settings.setKey('fal', $('#key-fal', d).value);
+    if (!IN_CLAUDE) {
+      settings.setKey('anthropic', $('#key-anthropic', d).value);
+      settings.setKey('fal', $('#key-fal', d).value);
+    }
     const hgt = Number(height.value);
     settings.setPrefs({ model: model.value.trim() || settings.DEFAULT_PREFS.model, reviewScripts: review.checked, defaultHeight: hgt >= 1 && hgt <= 2000 ? hgt : prefs.defaultHeight });
     d.close();
     toast('Settings saved.', 'ok');
     updateUI();
   } },
-    firstRun ? h('p', {}, 'Forge3D uses your own API keys: fal.ai makes the 3D model from your photos, Claude edits it. Add both to get started.') : null,
-    keyField('fal', 'fal.ai API key', 'From fal.ai/dashboard/keys. Used to turn images into 3D models.'),
-    keyField('anthropic', 'Anthropic API key', 'From platform.claude.com. Used for “Refine with Claude”.'),
-    h('p', { class: 'hint privacy' }, 'Keys are stored only in this browser (local storage for this site) and are sent only to fal.ai and Anthropic. They never go into projects or exports. On a shared computer, clear them when you are done.'),
-    h('div', { class: 'field' }, h('label', { for: 'set-model' }, 'Claude model'), model),
+    firstRun ? h('p', {}, 'Forge3D uses your fal.ai key to make 3D models from your photos. An Anthropic API key is optional: without one, refine your model in the Claude.ai edition with your Claude plan.') : null,
+    IN_CLAUDE ? h('p', {}, 'Claude runs on your Claude plan here: no keys needed.') : [
+      keyField('fal', 'fal.ai API key', 'From fal.ai/dashboard/keys. Used to turn images into 3D models.'),
+      keyField('anthropic', 'Anthropic API key (optional)', 'From platform.claude.com (pay-as-you-go, separate from a Claude subscription). Used for “Refine with Claude” on this website.'),
+      h('p', { class: 'hint privacy' }, 'Keys are stored only in this browser (local storage for this site) and are sent only to fal.ai and Anthropic. They never go into projects or exports. On a shared computer, clear them when you are done.'),
+      h('div', { class: 'field' }, h('label', { for: 'set-model' }, 'Claude model'), model)],
     h('div', { class: 'field inline' }, review, h('label', { for: 'set-review' }, 'Let me review each script before it runs')),
     h('div', { class: 'field' }, h('label', { for: 'set-height' }, 'Default height for new projects (mm)'), height),
     h('div', { class: 'dialog-actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => { if (confirm('Remove both API keys from this browser?')) { settings.setKey('fal', ''); settings.setKey('anthropic', ''); d.close(); toast('Keys removed.', 'ok'); } } }, 'Clear keys'),
+      IN_CLAUDE ? null : h('button', { class: 'btn', type: 'button', onclick: async () => { if (await ask('Remove both API keys from this browser?', { ok: 'Remove keys', danger: true })) { settings.setKey('fal', ''); settings.setKey('anthropic', ''); d.close(); toast('Keys removed.', 'ok'); } } }, 'Clear keys'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn primary', type: 'submit' }, 'Save')),
   ));
@@ -597,7 +699,7 @@ async function openProjects() {
       h('span', { class: 'pname' }, p.name),
       h('span', { class: 'pmeta' }, `${p.versions.length} version${p.versions.length === 1 ? '' : 's'} · ${new Date(p.updated).toLocaleDateString()}`)),
     h('button', { class: 'icon-btn danger', title: 'Delete project', 'aria-label': `Delete ${p.name}`, onclick: async () => {
-      if (!confirm(`Delete “${p.name}” and all its versions? This cannot be undone.`)) return;
+      if (!(await ask(`Delete “${p.name}” and all its versions? This cannot be undone.`, { ok: 'Delete', danger: true }))) return;
       await store.deleteProject(p).catch((e) => toast(e.message));
       d.close();
       if (p.id === state.project?.id) {
@@ -607,7 +709,7 @@ async function openProjects() {
     } }, '🗑'))));
   const d = dialog('Projects', h('div', {},
     h('button', { class: 'btn primary wide', onclick: async () => {
-      const name = prompt('Project name', `Model ${projects.length + 1}`);
+      const name = await ask('Project name', { input: `Model ${projects.length + 1}`, ok: 'Create' });
       if (!name?.trim()) return;
       d.close();
       await openProject(await createProject(name.trim()));
@@ -625,7 +727,7 @@ async function createProject(name) {
 
 async function renameProject() {
   if (!state.project) return;
-  const name = prompt('Rename project', state.project.name);
+  const name = await ask('Rename project', { input: state.project.name, ok: 'Rename' });
   if (!name?.trim()) return;
   state.project.name = name.trim();
   await save();

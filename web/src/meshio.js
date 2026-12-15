@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 
 const loader = new GLTFLoader();
 
@@ -15,6 +16,24 @@ export async function loadGLB(blob) {
   } catch (e) {
     throw new Error('The model file could not be read as GLB: ' + (e?.message || e));
   }
+}
+
+/** STL files are normally Z-up (slicer convention): turn them Y-up for the viewer and Claude. */
+export async function loadSTL(blob) {
+  let geometry;
+  try {
+    geometry = new STLLoader().parse(await blob.arrayBuffer());
+  } catch (e) {
+    throw new Error('The file could not be read as STL: ' + (e?.message || e));
+  }
+  if (!geometry.attributes.position?.count) throw new Error('The STL file contains no triangles.');
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, PRINT_MATERIAL());
+  mesh.rotation.x = -Math.PI / 2;
+  const root = new THREE.Group();
+  root.add(mesh);
+  root.updateMatrixWorld(true);
+  return root;
 }
 
 function meshesOf(root) {
@@ -67,7 +86,7 @@ export function extractMesh(root) {
   return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
 }
 
-export const PRINT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.55, metalness: 0.05 });
+export const PRINT_MATERIAL = () => new THREE.MeshStandardMaterial({ color: 0xb4b9c2, roughness: 0.6, metalness: 0.05 });
 
 export function meshToObject(raw) {
   const g = new THREE.BufferGeometry();

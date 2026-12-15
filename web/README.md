@@ -5,6 +5,11 @@ upload reference images → generate with fal.ai (Hunyuan3D v3 or Trellis 2) →
 
 It runs entirely in your browser. There is no server: your keys go straight from the browser to fal.ai and Anthropic.
 
+## Two editions
+
+- **Website** (GitHub Pages, `npm run build`): generate from photos with your fal.ai key. Refining needs an Anthropic API key (optional).
+- **Claude.ai edition** (`npx vite build --mode claude`, output in `dist-claude/`, published as a Claude.ai artifact): refine with Claude on your Claude plan, no API key. Pages inside Claude.ai cannot contact other sites, so it cannot call fal.ai: generate on the website, save the GLB, and import it (any GLB or STL works). STL export goes through Claude.ai's download prompt.
+
 ## Differences from the Mac app
 
 | | Mac app | Browser |
@@ -36,7 +41,7 @@ Open the address Vite prints. To try it on your phone on the same Wi-Fi, use `np
 
 ```bash
 npm test        # geometry helpers in Node
-npm run e2e     # builds, then drives the app in Chromium (desktop + iPhone size) with fake fal.ai/Claude replies
+npm run e2e     # builds both editions, then drives each in Chromium (desktop + iPhone size) with fake fal.ai/Claude replies
 ```
 
 The end-to-end test checks: keys + Test key, uploading images, generating (fal payload with data URIs), scaling to the requested height, a Claude script that tries to use the network failing and being retried automatically, a hollowing script, STL export (Z-up, correct height), and the project coming back after a reload.
