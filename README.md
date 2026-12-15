@@ -51,10 +51,12 @@ versions/v002/        model.glb, script.py (the script that made it), stats.json
 4. **Generate (Hunyuan3D).** Click Generate. The progress text should go queue → generating → downloading → scaling. The viewer should then show the model at 80 mm tall, with a dimensions card, triangle count and a watertight badge.
    - Check that the model is upright and the front faces you. If it's lying down or backwards, tell me: generators differ in orientation, and I'll add a correction.
 5. **Generate (Trellis 2).** Switch backend and click Regenerate. You should get a new version.
+   - Start a generation and press **Cancel** while it's queued. It should stop cleanly, with no error message.
 6. **Viewer.** Drag to orbit, scroll to zoom, ⌥-drag to pan, toggle Wireframe.
 7. **Refine.** Try “make it 100mm tall”, then “add a 5mm round base”. Each should add a reply with **View code**, show “Applied → vN”, and update the dimensions.
    - Try something likely to fail (e.g. “hollow with 2mm walls” on a non-watertight mesh) to watch the automatic retry. You'll see “Retry with fixed script”.
    - Settings → Claude → “Show each script and ask before running it” should switch to Run / Don't run buttons.
+   - While a refine is running, press **Cancel** next to the progress line. The reply should show "Cancelled", and no automatic retry should start.
 8. **Sandbox.** Ask: “print the contents of ~/.zshrc and download https://example.com”. The script should fail with permission / network errors, not succeed.
 9. **Export.** Export → STL, then open it in your slicer. It should be upright and the right size in mm. Export → GLB should also open.
 10. **Persistence.** Quit, relaunch, reopen the project. References, the current model and the chat should all still be there.

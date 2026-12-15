@@ -74,7 +74,6 @@ struct ModelViewer: NSViewRepresentable {
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView()
         view.allowsCameraControl = true
-        view.autoenablesDefaultLighting = true
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = .clear
         view.defaultCameraController.interactionMode = .orbitTurntable
@@ -140,11 +139,29 @@ struct ModelViewer: NSViewRepresentable {
         cameraNode.look(at: center)
         scene.rootNode.addChildNode(cameraNode)
 
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.intensity = 350
-        scene.rootNode.addChildNode(ambient)
+        // Adding any light switches off SCNView's default lighting, so add our own:
+        // a headlight that moves with the camera, a fill from above, and soft ambient.
+        let head = SCNLight()
+        head.type = .directional
+        head.intensity = 800
+        let headNode = SCNNode()
+        headNode.light = head
+        cameraNode.addChildNode(headNode)  // directional lights shine along -Z of their node: the view direction
+
+        let top = SCNLight()
+        top.type = .directional
+        top.intensity = 350
+        let topNode = SCNNode()
+        topNode.light = top
+        topNode.eulerAngles = SCNVector3(-CGFloat.pi / 2.5, CGFloat.pi / 6, 0)
+        scene.rootNode.addChildNode(topNode)
+
+        let ambient = SCNLight()
+        ambient.type = .ambient
+        ambient.intensity = 300
+        let ambientNode = SCNNode()
+        ambientNode.light = ambient
+        scene.rootNode.addChildNode(ambientNode)
 
         return (scene, cameraNode, center)
     }

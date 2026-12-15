@@ -17,6 +17,8 @@ final class ProjectSession {
     var data: ProjectData
     var chat: [ChatMessage]
     var references: [RefSlot: URL] = [:]
+    /// Small decoded thumbnails for the slots (so views don't re-decode JPEGs on every redraw).
+    var referenceThumbnails: [RefSlot: NSImage] = [:]
 
     /// Non-nil while generating/refining/exporting; shown as progress text.
     var busyMessage: String?
@@ -38,7 +40,10 @@ final class ProjectSession {
         for i in chat.indices where chat[i].status == .running { chat[i].status = .failed("Interrupted") }
         for slot in RefSlot.allCases {
             let f = referenceURL(slot)
-            if FileManager.default.fileExists(atPath: f.path) { references[slot] = f }
+            if FileManager.default.fileExists(atPath: f.path) {
+                references[slot] = f
+                referenceThumbnails[slot] = Self.thumbnail(f)
+            }
         }
     }
 
@@ -92,6 +97,7 @@ final class ProjectSession {
             try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
             try jpeg.write(to: dest, options: .atomic)
             references[slot] = dest
+            referenceThumbnails[slot] = Self.thumbnail(dest)
             errorMessage = nil
         } catch {
             errorMessage = "Couldn't save the reference image: \(error.localizedDescription)"
@@ -101,6 +107,12 @@ final class ProjectSession {
     func removeReference(_ slot: RefSlot) {
         try? FileManager.default.removeItem(at: referenceURL(slot))
         references[slot] = nil
+        referenceThumbnails[slot] = nil
+    }
+
+    private static func thumbnail(_ url: URL) -> NSImage? {
+        guard let jpeg = ImageUtil.jpegData(from: url, maxSide: 360, quality: 0.85) else { return nil }
+        return NSImage(data: jpeg)
     }
 
     // MARK: - Generate
@@ -111,14 +123,20 @@ final class ProjectSession {
         guard let front = references[.front] else { errorMessage = "Add a front reference image first."; return }
         guard let key = KeychainStore.read(.fal) else { errorMessage = AppError.missingKey(.fal).friendlyMessage; return }
         guard python.state == .ready else { errorMessage = AppError.pythonNotReady.friendlyMessage; return }
+        guard data.targetHeightMM >= 1, data.targetHeightMM <= 2000 else {
+            errorMessage = "Set a height between 1 and 2000 mm."
+            return
+        }
         save()
 
+        busyMessage = "Preparing images…"  // set now, so a second click can't start another run
         let backend = data.backend
         let extra = backend.usesExtraViews ? references : [:]
         task = Task { [weak self] in
             guard let self else { return }
+            // The fal job, once submitted, so any cancel or failure path can cancel it remotely.
+            var submitted: (client: FalClient, handle: FalQueueHandle)?
             do {
-                self.busyMessage = "Preparing images…"
                 func uri(_ u: URL?) -> String? {
                     guard let u, let jpeg = ImageUtil.jpegData(from: u, maxSide: 1024) else { return nil }
                     return ImageUtil.dataURI(jpeg: jpeg)
@@ -130,12 +148,13 @@ final class ProjectSession {
                 let fal = FalClient(apiKey: key)
                 self.busyMessage = "Submitting to \(backend.displayName)…"
                 let handle = try await fal.submit(backend, payload: payload)
+                submitted = (fal, handle)
                 let started = Date()
 
                 pollLoop: while true {
-                    if Task.isCancelled { await fal.cancel(handle); throw CancellationError() }
+                    if Task.isCancelled { throw CancellationError() }
                     let elapsed = Int(Date().timeIntervalSince(started))
-                    if Double(elapsed) > Self.generationTimeout { await fal.cancel(handle); throw AppError.generationTimedOut }
+                    if Double(elapsed) > Self.generationTimeout { throw AppError.generationTimedOut }
                     switch try await fal.status(handle) {
                     case .inQueue(let pos):
                         self.busyMessage = "In queue\(pos.map { " (position \($0))" } ?? "")… \(elapsed)s"
@@ -145,11 +164,13 @@ final class ProjectSession {
                     case .completed:
                         break pollLoop
                     }
-                    try await Task.sleep(nanoseconds: Self.pollInterval)
+                    // Not `try`: a cancel during the wait is picked up by the check at the top.
+                    try? await Task.sleep(nanoseconds: Self.pollInterval)
                 }
 
                 self.busyMessage = "Downloading model…"
                 let result = try await fal.result(handle)
+                submitted = nil  // finished on fal's side; nothing left to cancel
                 guard let glbURL = FalClient.glbURL(in: result) else { throw AppError.noModelInResult }
                 let (tmp, response) = try await URLSession.shared.download(from: glbURL)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -172,7 +193,11 @@ final class ProjectSession {
                 self.chat.append(ChatMessage(role: .note, text: "Generated v\(v.id) with \(backend.displayName): \(v.stats?.dimensionText ?? "")"))
                 self.save()
             } catch {
-                if !(error is CancellationError) { self.errorMessage = error.friendlyMessage }
+                if let job = submitted, error.isCancellation || error is AppError {
+                    // Detached: a request made from this cancelled task would itself be cancelled.
+                    Task.detached { await job.client.cancel(job.handle) }
+                }
+                if !error.isCancellation { self.errorMessage = error.friendlyMessage }
             }
             self.busyMessage = nil
         }
@@ -235,6 +260,7 @@ final class ProjectSession {
         let history = chat
         chat.append(msg)
         save()
+        busyMessage = "Asking Claude…"
         task = Task { [weak self] in
             await self?.requestScript(requestID: msg.id, request: request, history: history, failed: nil)
             self?.busyMessage = nil
@@ -280,7 +306,10 @@ final class ProjectSession {
                 await runScript(messageID: answer.id)
             }
         } catch {
-            if !(error is CancellationError) {
+            if error.isCancellation {
+                chat.append(ChatMessage(role: .note, text: "Cancelled."))
+                save()
+            } else {
                 chat.append(ChatMessage(role: .note, text: error.friendlyMessage))
                 errorMessage = error.friendlyMessage
                 save()
@@ -292,6 +321,7 @@ final class ProjectSession {
     func approve(messageID: UUID) {
         guard !isBusy, let i = chat.firstIndex(where: { $0.id == messageID }), chat[i].status == .awaitingApproval else { return }
         chat[i].status = .running
+        busyMessage = "Running Claude's script…"
         task = Task { [weak self] in
             await self?.runScript(messageID: messageID)
             self?.busyMessage = nil
@@ -317,6 +347,12 @@ final class ProjectSession {
                                                  inputs: ["input.glb": modelURL(base)])
             defer { run.cleanup() }
             guard let j = chat.firstIndex(where: { $0.id == messageID }) else { return }
+            if Task.isCancelled {
+                // Stopped by the user: not a script error, so no retry.
+                chat[j].status = .failed("Cancelled")
+                save()
+                return
+            }
             if run.succeeded {
                 busyMessage = "Analysing the new mesh…"
                 let v = try await addVersion(from: run.file("output.glb"), source: .refined(prompt: request),
@@ -342,8 +378,10 @@ final class ProjectSession {
                 save()
             }
         } catch {
-            if let j = chat.firstIndex(where: { $0.id == messageID }) { chat[j].status = .failed(error.friendlyMessage) }
-            errorMessage = error.friendlyMessage
+            if let j = chat.firstIndex(where: { $0.id == messageID }) {
+                chat[j].status = .failed(error.isCancellation ? "Cancelled" : error.friendlyMessage)
+            }
+            if !error.isCancellation { errorMessage = error.friendlyMessage }
             save()
         }
     }
@@ -381,9 +419,9 @@ final class ProjectSession {
 
     func export(format: String, to destination: URL) {
         guard let v = currentVersion, !isBusy else { return }
+        busyMessage = "Exporting \(format.uppercased())…"
         task = Task { [weak self] in
             guard let self else { return }
-            self.busyMessage = "Exporting \(format.uppercased())…"
             do {
                 let fm = FileManager.default
                 if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }

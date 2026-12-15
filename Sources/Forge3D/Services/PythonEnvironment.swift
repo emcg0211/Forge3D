@@ -154,10 +154,11 @@ final class PythonEnvironment {
                    arguments: [String] = [],
                    timeout: TimeInterval = PythonEnvironment.scriptTimeout) async throws -> RunOutput {
         let fm = FileManager.default
-        let work = fm.temporaryDirectory
+        let created = fm.temporaryDirectory
             .appendingPathComponent("Forge3D-run-\(UUID().uuidString)", isDirectory: true)
-            .resolvingSymlinksInPath()
-        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        try fm.createDirectory(at: created, withIntermediateDirectories: true)
+        // The sandbox matches real paths (/private/var/…, not the /var symlink).
+        let work = URL(fileURLWithPath: Self.realPath(created.path), isDirectory: true)
         for (name, src) in inputs {
             try fm.copyItem(at: src, to: work.appendingPathComponent(name))
         }
@@ -191,20 +192,28 @@ final class PythonEnvironment {
         return RunOutput(result: result, workDir: work)
     }
 
+    /// The canonical path with every symlink resolved (realpath(3)). Unlike
+    /// URL.resolvingSymlinksInPath it keeps the /private prefix the sandbox needs.
+    nonisolated static func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     /// Seatbelt profile. Later rules override earlier ones. File *contents* under
     /// the home folder are unreadable (metadata stays readable so paths resolve).
     private func sandboxProfile(workDir: URL) -> String {
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
-        let venv = venvDir.resolvingSymlinksInPath().path
+        let home = Self.realPath(NSHomeDirectory())
+        let venv = Self.realPath(venvDir.path)
         let work = workDir.path
         // The venv's base interpreter (pyvenv.cfg "home"), in case it lives under ~ (pyenv etc).
         var baseHome = ""
         if let cfg = try? String(contentsOf: venvDir.appendingPathComponent("pyvenv.cfg"), encoding: .utf8),
            let line = cfg.split(separator: "\n").first(where: { $0.hasPrefix("home") }),
            let value = line.split(separator: "=", maxSplits: 1).last {
-            let bin = URL(fileURLWithPath: value.trimmingCharacters(in: .whitespaces)).resolvingSymlinksInPath()
-            baseHome = bin.deletingLastPathComponent().path
+            let bin = Self.realPath(value.trimmingCharacters(in: .whitespaces))
+            baseHome = URL(fileURLWithPath: bin).deletingLastPathComponent().path
         }
         var rules = """
         (version 1)

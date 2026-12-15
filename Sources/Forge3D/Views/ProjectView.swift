@@ -131,11 +131,11 @@ struct ReferenceSlotView: View {
         VStack(spacing: 4) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(.quaternary.opacity(0.5))
+                    .fill(Color.secondary.opacity(0.08))
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(targeted ? Color.accentColor : Color.secondary.opacity(0.4),
                                   style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: session.references[slot] == nil ? [5] : []))
-                if let url = session.references[slot], let image = NSImage(contentsOf: url) {
+                if let image = session.referenceThumbnails[slot] {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
@@ -145,7 +145,7 @@ struct ReferenceSlotView: View {
                             Button { session.removeReference(slot) } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .black.opacity(0.6))
+                                    .foregroundStyle(Color.white, Color.black.opacity(0.6))
                             }
                             .buttonStyle(.plain)
                             .padding(5)
@@ -188,13 +188,15 @@ struct ReferenceSlotView: View {
         targets = Array(targets.prefix(providers.count))
         var handled = false
         for (provider, target) in zip(providers, targets) {
-            if provider.canLoadObject(ofClass: URL.self) {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                // A file from Finder.
                 handled = true
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
+                    guard let url, url.isFileURL else { return }
                     Task { @MainActor in session.setReference(target, fileURL: url) }
                 }
             } else if provider.canLoadObject(ofClass: NSImage.self) {
+                // Image data, e.g. dragged from a browser (whose URL would be a web address).
                 handled = true
                 _ = provider.loadObject(ofClass: NSImage.self) { image, _ in
                     guard let image = image as? NSImage else { return }

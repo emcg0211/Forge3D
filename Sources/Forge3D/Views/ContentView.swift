@@ -141,7 +141,7 @@ struct PythonEnvironmentPanel: View {
                 .onChange(of: py.installLog) { proxy.scrollTo("log", anchor: .bottom) }
             }
             .padding(8)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             Text(py.venvDir.path).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }

@@ -87,10 +87,13 @@ struct FalClient {
         let (data, response) = try await URLSession.shared.data(for: request(comps.url!))
         try check(response, data)
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let errorPresent = !(json["error"] == nil || json["error"] is NSNull)
         switch json["status"] as? String {
         case "IN_QUEUE":
             return .inQueue(position: json["queue_position"] as? Int)
-        case "COMPLETED":
+        case "COMPLETED", "FAILED", "ERROR":
+            return .completed
+        case _ where errorPresent:
             return .completed
         default:
             let logs = json["logs"] as? [[String: Any]]

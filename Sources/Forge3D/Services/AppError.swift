@@ -61,6 +61,13 @@ enum AppError: LocalizedError {
 }
 
 extension Error {
+    /// True for task cancellation and for URL requests cancelled along with it.
+    var isCancellation: Bool {
+        if self is CancellationError { return true }
+        if let url = self as? URLError, url.code == .cancelled { return true }
+        return false
+    }
+
     /// Friendly text for any error, mapping URLSession failures to plain language.
     var friendlyMessage: String {
         if let app = self as? AppError { return app.errorDescription ?? "\(app)" }

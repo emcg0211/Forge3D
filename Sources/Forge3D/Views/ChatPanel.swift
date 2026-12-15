@@ -36,6 +36,8 @@ struct ChatPanel: View {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
                                 Text(status).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Cancel") { session.cancel() }.controlSize(.small)
                             }
                             .id("status")
                         }
@@ -131,7 +133,7 @@ struct ChatBubble: View {
                                     .padding(8)
                             }
                             .frame(maxHeight: 260)
-                            .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                             Button("Copy") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(script, forType: .string)
@@ -161,7 +163,7 @@ struct ChatBubble: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -170,7 +172,7 @@ struct ChatBubble: View {
         case .applied(let v):
             Label("Applied → v\(v)", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
         case .failed(let e):
-            Label(e == "Not run" || e == "Interrupted" ? e : "Script failed", systemImage: "xmark.circle.fill")
+            Label(["Not run", "Interrupted", "Cancelled"].contains(e) ? e : "Script failed", systemImage: "xmark.circle.fill")
                 .font(.caption).foregroundStyle(.red)
         case .running:
             Label("Running…", systemImage: "gearshape.2").font(.caption).foregroundStyle(.secondary)
