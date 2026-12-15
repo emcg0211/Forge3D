@@ -4,6 +4,8 @@ A native macOS app (SwiftUI, macOS 14+) that turns reference images into 3D-prin
 
 **Status: Milestone 1, the end-to-end slice.** Upload → generate → preview → refine (with one automatic retry) → export STL/GLB, plus API keys, the Python setup and project folders. Compare and the version history sidebar are Milestone 2.
 
+**There is also a browser version** (phones and desktops) in [`web/`](web/README.md), deployed to GitHub Pages.
+
 ## Build and run
 
 Requires Xcode 15+ (Swift 5.9) on macOS 14+, and a Python 3.9–3.13 (Homebrew `python@3.12` recommended).
